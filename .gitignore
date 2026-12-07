@@ -1,0 +1,9 @@
+data/raw/
+data/clean/
+data/chroma/
+data/chunks.json
+data/embedding_config.json
+*.npy
+__pycache__/
+.venv/
+.env
