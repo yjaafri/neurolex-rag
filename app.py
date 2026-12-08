@@ -26,12 +26,14 @@ def display_sources(sources: list[dict[str, object]]) -> None:
         for index, source in enumerate(sources, start=1):
             title = source["titre"]
             score = source["score"]
+            source_caption = f"{source['source_id']} · {source['source']}"
+            if isinstance(score, (int, float)):
+                source_caption += f" · score {float(score):.3f}"
+            else:
+                source_caption += " · extrait de référence"
             with st.container(border=True):
                 st.markdown(f"**[{index}] {title}**")
-                st.caption(
-                    f"{source['source_id']} · {source['source']} · "
-                    f"score {float(score):.3f}"
-                )
+                st.caption(source_caption)
                 st.write(source["texte"])
                 st.link_button("Ouvrir la source", source["url"])
 
@@ -40,6 +42,8 @@ for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
         if message["role"] == "assistant":
+            if message.get("mode") == "reference":
+                st.caption("Réponse de référence — synthèse documentaire à vérifier.")
             display_sources(message["sources"])
 
 question = st.chat_input("Écris ta question…")
@@ -49,7 +53,7 @@ if question:
         st.markdown(question)
 
     with st.chat_message("assistant"):
-        with st.spinner("Recherche dans le corpus et génération de la réponse…"):
+        with st.spinner("Recherche dans le corpus et préparation de la réponse…"):
             try:
                 response = requests.post(
                     API_URL,
@@ -95,6 +99,7 @@ if question:
                             "role": "assistant",
                             "content": answer,
                             "sources": sources,
+                            "mode": payload.get("mode"),
                         }
                     )
                     st.rerun()

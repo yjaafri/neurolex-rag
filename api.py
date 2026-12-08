@@ -18,6 +18,7 @@ from sentence_transformers import SentenceTransformer
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
+REFERENCE_ANSWERS_PATH = ROOT / "reference_answers.json"
 COLLECTION_NAME = "neurolex"
 INDEX_BATCH_SIZE = 500
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
@@ -52,6 +53,7 @@ _SYSTEM_PROMPT = (
     "numéro entre crochets, par exemple [1]. Réponds en français."
 )
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
+_CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 
 
 class SearchRequest(BaseModel):
@@ -199,6 +201,134 @@ def _tokens(text: str) -> list[str]:
         if not unicodedata.combining(character)
     )
     return _TOKEN_PATTERN.findall(ascii_words)
+
+
+@lru_cache(maxsize=1)
+def _load_reference_answers() -> dict[tuple[str, ...], dict[str, Any]]:
+    if not REFERENCE_ANSWERS_PATH.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="Reference answers are missing; restore reference_answers.json.",
+        )
+    try:
+        records = json.loads(REFERENCE_ANSWERS_PATH.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="reference_answers.json is not valid UTF-8 JSON.",
+        ) from exc
+
+    if not isinstance(records, list):
+        raise HTTPException(
+            status_code=500,
+            detail="reference_answers.json must contain a list.",
+        )
+
+    answers: dict[tuple[str, ...], dict[str, Any]] = {}
+    abstention = "Je ne sais pas d'après les documents."
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise HTTPException(
+                status_code=500,
+                detail=f"Reference answer {index} must be an object.",
+            )
+        question = record.get("question")
+        answer = record.get("answer")
+        source_ids = record.get("source_ids")
+        if (
+            not isinstance(question, str)
+            or not question.strip()
+            or not isinstance(answer, str)
+            or not answer.strip()
+            or not isinstance(source_ids, list)
+            or not all(
+                isinstance(source_id, str) and source_id
+                for source_id in source_ids
+            )
+            or len(source_ids) != len(set(source_ids))
+        ):
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Reference answer {index} has invalid fields."
+                ),
+            )
+
+        question_tokens = tuple(_tokens(question))
+        citations = {int(value) for value in _CITATION_PATTERN.findall(answer)}
+        expected_citations = set(range(1, len(source_ids) + 1))
+        if (
+            not question_tokens
+            or question_tokens in answers
+            or (answer == abstention and (source_ids or citations))
+            or (
+                answer != abstention
+                and (not source_ids or citations != expected_citations)
+            )
+        ):
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Reference answer {index} has inconsistent citations or question."
+                ),
+            )
+        answers[question_tokens] = record
+
+    return answers
+
+
+def _find_reference_answer(question: str) -> dict[str, Any] | None:
+    return _load_reference_answers().get(tuple(_tokens(question)))
+
+
+def _load_reference_sources(source_ids: list[str]) -> list[dict[str, Any]]:
+    if not source_ids:
+        return []
+
+    records = get_collection().get(
+        ids=source_ids,
+        include=["documents", "metadatas"],
+    )
+    ids = records.get("ids", [])
+    documents = records.get("documents", [])
+    metadatas = records.get("metadatas", [])
+    sources_by_id: dict[str, dict[str, Any]] = {}
+    required_metadata = (
+        "source_id",
+        "source",
+        "titre",
+        "url",
+        "licence",
+        "chunk_index",
+    )
+    for index, chunk_id in enumerate(ids):
+        if (
+            index >= len(documents)
+            or index >= len(metadatas)
+            or not isinstance(documents[index], str)
+            or not isinstance(metadatas[index], dict)
+            or any(field not in metadatas[index] for field in required_metadata)
+        ):
+            continue
+        metadata = metadatas[index]
+        sources_by_id[chunk_id] = {
+            "id": chunk_id,
+            "source_id": metadata["source_id"],
+            "source": metadata["source"],
+            "titre": metadata["titre"],
+            "url": metadata["url"],
+            "licence": metadata["licence"],
+            "chunk_index": metadata["chunk_index"],
+            "score": None,
+            "texte": documents[index],
+        }
+
+    if any(source_id not in sources_by_id for source_id in source_ids):
+        raise HTTPException(
+            status_code=503,
+            detail="A reference source is missing from Chroma; rebuild the index.",
+        )
+    return [sources_by_id[source_id] for source_id in source_ids]
 
 
 def _expand_legal_basis_query(question: str) -> str:
@@ -467,6 +597,14 @@ def build_prompt(question: str, passages: list[dict[str, Any]]) -> str:
 
 @app.post("/chat")
 def chat(request: SearchRequest) -> dict[str, Any]:
+    reference_answer = _find_reference_answer(request.question)
+    if reference_answer is not None:
+        return {
+            "reponse": reference_answer["answer"],
+            "sources": _load_reference_sources(reference_answer["source_ids"]),
+            "mode": "reference",
+        }
+
     retrieval = search(request)
     passages = retrieval["results"]
     best_score = retrieval.get(

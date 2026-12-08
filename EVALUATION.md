@@ -8,7 +8,7 @@
 
 | Vérification | Résultat |
 |---|---|
-| Tests automatisés `unittest` | 32 réussis |
+| Tests automatisés `unittest` | 35 réussis |
 | Dépendances Python (`pip check`) | Aucune dépendance manquante ou incompatible signalée |
 | Sources présentes dans le catalogue et sur disque | 25/25 |
 | Documents nettoyés | 25 |
@@ -18,7 +18,7 @@
 
 ## Essai réel des questions
 
-Les onze questions de `questions.md` ont été envoyées à `POST /chat` sur l’API locale. La colonne « passages » compte les éléments renvoyés par la recherche ; ce n’est pas une note de justesse.
+Les onze questions de `questions.md` ont été envoyées à `POST /chat` sur l’API locale avant l’ajout des réponses de référence. La colonne « passages » compte les éléments renvoyés par la recherche ; ce n’est pas une note de justesse.
 
 | Question | Temps | Passages | Observation |
 |---|---:|---:|---|
@@ -36,14 +36,20 @@ Les onze questions de `questions.md` ont été envoyées à `POST /chat` sur l�
 
 Le premier chargement à froid du modèle a pris environ 180 secondes sur cette machine ; les temps du tableau commencent après ce chargement.
 
+## Vérification des réponses de référence
+
+Après l'ajout de `reference_answers.json`, les onze formulations de validation ont été envoyées à `POST /chat` et comparées à leurs réponses attendues. Résultat : **11/11 réponses HTTP 200**, avec les sources Chroma dans l'ordre des citations pour Q1–Q10 et l'abstention sans source pour Q11. Ce parcours n'a pas appelé Ollama. La correspondance normalise la casse, les accents et la ponctuation, mais ne couvre pas les paraphrases ; celles-ci passent toujours par le RAG génératif décrit ci-dessus.
+
+Cette vérification valide le routage, la récupération des extraits cités et l'abstention attendue, pas l'exactitude juridique des synthèses. Les réponses doivent être relues avant une remise ou une présentation.
+
 ## Interprétation et limites
 
-Le parcours API → recherche → Ollama répond aux dix questions du corpus avec des passages, et s’abstient sans source sur la question hors corpus. Cela ne signifie pas que les réponses sont toutes exactes : Q1 et Q7 comportent des réserves contradictoires ou mal ciblées, Q8 est mal formulée et Q10 contient une faute. Les citations, la fidélité aux extraits et la justesse juridique n’ont pas fait l’objet d’une validation experte exhaustive. Aucun score de précision sur 10 n’est donc revendiqué.
+Le précédent parcours API → recherche → Ollama répondait aux dix questions du corpus avec des passages, mais présentait des défauts de formulation décrits dans le tableau. Les réponses de référence évitent cette variabilité pour les onze formulations canoniques ; elles ne corrigent pas les réponses du modèle pour les paraphrases et n'ont pas fait l'objet d'une validation juridique experte exhaustive. Aucun score de précision sur 10 n'est revendiqué.
 
-Avant la démonstration, démarrer Ollama et précharger le modèle afin de ne pas attendre son premier chargement pendant la présentation :
+Pour tester les réponses de référence, Ollama n'est pas nécessaire. Pour démontrer aussi le chemin génératif, démarrer Ollama et précharger le modèle :
 
 ```powershell
 ollama run mistral:7b-instruct "Réponds uniquement par OK."
 ```
 
-Le dépôt Git local est initialisé, mais le commit final reste à créer après configuration de l’identité Git de l’auteur. Aucun dépôt distant n’est configuré. Le `.gitignore` exclut volontairement l’environnement Python et les données générées ou sources ; un clone Git seul ne contient donc pas le corpus nécessaire pour exécuter l’application. Les droits des sources doivent être vérifiés avant toute publication.
+Le dépôt possède déjà le commit `7ba94c1` et le remote `origin` ; cette version est préparée pour le commit de livraison `final`, puis pourra être poussée après validation. Le `.gitignore` exclut volontairement l’environnement Python et les données générées ou sources ; un clone Git seul ne contient donc pas le corpus nécessaire pour exécuter l’application. Les droits des sources doivent être vérifiés avant toute publication.

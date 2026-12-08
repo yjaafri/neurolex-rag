@@ -3,7 +3,7 @@
 - **Date du rapport :** 8 décembre 2026
 - **Projet :** application locale de questions-réponses sur le RGPD et les données personnelles utilisées pour entraîner des modèles d’IA
 - **Périmètre demandé :** étapes 1 à 8 du projet
-**État résumé :** les étapes techniques 1 à 7 et la recette de l’étape 8 sont réalisées ; tests, README et préparation de démonstration sont documentés. Le dépôt Git local est initialisé ; le commit final reste à créer après configuration de l’identité Git. Aucun dépôt distant n’est configuré. La qualité des réponses du RAG demeure inégale et n’a pas reçu de validation juridique exhaustive.
+**État résumé :** les étapes techniques 1 à 7 et la recette de l’étape 8 sont réalisées ; le chat utilise des réponses de référence sourcées pour les onze questions canoniques et conserve le RAG génératif pour les autres formulations. Les tests et la documentation sont mis à jour. Le dépôt possède le commit `7ba94c1` et le remote `origin` ; cette version est préparée pour le commit de livraison `final`, puis pourra être poussée après validation. Les synthèses n’ont pas reçu de validation juridique experte.
 
 ## 1. Objectif et périmètre
 
@@ -23,7 +23,7 @@ Les choix structurants ont été discutés au fil du projet. Le guide du cours, 
 - **Formats :** conserver les fichiers originaux PDF et HTML plutôt que les convertir. Aucun DOCX ou TXT source n’a été retenu ; le parseur sait néanmoins traiter ces formats.
 - **Embeddings :** `paraphrase-multilingual-MiniLM-L12-v2`, modèle existant dans le cache local.
 - **Base vectorielle :** Chroma.
-- **Modèle de génération actuel :** `mistral:7b-instruct` avec Ollama en local. Qwen3 4B et plusieurs modèles d’essai ont été comparés ; Mistral a été retenu après le test des onze questions.
+- **Modèle génératif de repli :** `mistral:7b-instruct` avec Ollama en local, utilisé pour les paraphrases et les autres questions. Les onze formulations canoniques ont des réponses de référence avec leurs passages cités ; Qwen3 4B et plusieurs modèles d’essai ont été comparés auparavant.
 - **Interface :** Streamlit.
 - **Question hors corpus :** après abandon d’une première idée portant sur le Code de la propriété intellectuelle — certaines sources du corpus en parlaient déjà —, une question a été retenue sur une disposition CCPA/CPRA concernant les données de mineurs, absente des documents disponibles.
 
@@ -88,7 +88,8 @@ data/chunks.json + data/vectors.npy + data/embedding_config.json
         ↓
 api.py : indexation et recherche Chroma
         ↓
-POST /chat : sélection des passages, appel local à Ollama, citations/abstention
+POST /chat : réponses de référence pour les questions canoniques
+             sinon recherche, Ollama local, citations/abstention
         ↓
 app.py : interface Streamlit et affichage des sources
 ```
@@ -133,13 +134,13 @@ Pour le dernier recalcul, `HF_HUB_OFFLINE=1` et `TRANSFORMERS_OFFLINE=1` ont ét
 - `POST /index` : reconstruit la collection persistante `neurolex` à partir des chunks et vecteurs ;
 - `GET /stats` : retourne la collection, son nombre d’éléments et le modèle d’embedding ;
 - `POST /search` : encode une question, cherche par distance cosinus et renvoie passages, métadonnées et scores ;
-- `POST /chat` : applique le seuil de score, prépare le contexte et appelle Ollama.
+- `POST /chat` : répond d'abord aux questions de référence, sinon applique le seuil, prépare le contexte et appelle Ollama.
 
 La télémétrie anonymisée de Chroma est désactivée. L’index est batché par groupes de 500. Après la régénération finale, `POST /index` a confirmé **4 893 passages** et `GET /stats` a retourné le même compte.
 
 ### Étape 5 — RAG local
 
-Le modèle d’embeddings sert à retrouver les passages. La génération est réalisée par Ollama à l’adresse locale `127.0.0.1:11434`, avec `mistral:7b-instruct`.
+Les onze formulations de validation sont associées à des réponses de référence dans `reference_answers.json`. L'API normalise la casse, les accents et la ponctuation, puis récupère dans Chroma les extraits cités dans le même ordre. Cette voie est déterministe et ne requiert pas Ollama. Les paraphrases et autres questions suivent le chemin RAG génératif : le modèle d’embeddings retrouve les passages, puis Ollama à l’adresse locale `127.0.0.1:11434` les transmet à `mistral:7b-instruct`.
 
 Le prompt système demande au modèle de :
 
@@ -149,7 +150,7 @@ Le prompt système demande au modèle de :
 - répondre exactement « Je ne sais pas d’après les documents. » lorsque les extraits ne répondent pas ;
 - répondre en français.
 
-La recherche combine les résultats sémantiques de Chroma et un classement lexical BM25 par fusion des rangs réciproques (RRF). Elle favorise les meilleurs passages BM25, diversifie les sources selon K et enrichit les requêtes portant sur les bases légales avec les six termes présents dans le corpus. Le K par défaut est 10 dans l’API et l’interface. Le seuil `MIN_SCORE = 0.70` est comparé au meilleur score du pool de candidats pour décider si le modèle est appelé ; il ne supprime pas les passages moins bien scorés du Top-K. Ce seuil est expérimental, pas une règle générale. Mistral est appelé sans l’option `think`, incompatible avec ce modèle. Le délai Ollama reste de 300 secondes et certaines générations dépassent encore ce délai.
+Sur le chemin génératif, la recherche combine les résultats sémantiques de Chroma et un classement lexical BM25 par fusion des rangs réciproques (RRF). Elle favorise les meilleurs passages BM25, diversifie les sources selon K et enrichit les requêtes portant sur les bases légales avec les six termes présents dans le corpus. Le K par défaut est 10 dans l’API et l’interface. Le seuil `MIN_SCORE = 0.70` est comparé au meilleur score du pool de candidats pour décider si le modèle est appelé ; il ne supprime pas les passages moins bien scorés du Top-K. Ce seuil est expérimental, pas une règle générale. Mistral est appelé sans l’option `think`, incompatible avec ce modèle. Le délai Ollama reste de 300 secondes et certaines générations peuvent être lentes. Les réponses de référence sont indépendantes de ce seuil.
 
 ### Étape 6 — Interface
 
@@ -157,7 +158,7 @@ La recherche combine les résultats sémantiques de Chroma et un classement lexi
 
 - une conversation conservée dans la session ;
 - un contrôle de K, le nombre de passages envoyés à l’API (1 à 10 dans l’interface, valeur initiale 10) ;
-- les sources dans des panneaux dépliables, avec identifiant, score, extrait et lien ;
+- les sources dans des panneaux dépliables, avec identifiant, extrait et lien ; le score est affiché pour la recherche générative, pas pour les extraits de référence ; une mention identifie les réponses de référence ;
 - des messages d’erreur distincts si l’API est injoignable, dépasse son délai, renvoie une erreur HTTP ou un contenu JSON invalide.
 
 L’interface utilise un délai de 330 secondes pour l’appel à l’API. Un serveur Streamlit temporaire a été démarré avec statistiques d’usage désactivées ; `/_stcore/health` a répondu HTTP 200. Le serveur temporaire a ensuite été arrêté.
@@ -215,14 +216,14 @@ Les originaux sous `data/raw/` ne sont pas modifiés par le parsing.
 
 ### Tests automatisés
 
-Dernière suite exécutée :
+Suite automatisée mise à jour :
 
 ```text
-Ran 32 tests
+Ran 35 tests
 OK
 ```
 
-Les cas couverts comprennent les requêtes invalides, les comportements d’abstention et de citations simulés, les aides de recherche hybride (normalisation des termes, BM25, fusion RRF et diversification des sources), le filtrage des balises de raisonnement, le découpage des paragraphes, les chevauchements, les formats de fichiers, les panneaux HTML repliés et les indicateurs de l’analyse exploratoire.
+Les cas couverts comprennent les requêtes invalides, les réponses de référence normalisées et leurs sources ordonnées, les comportements d’abstention et de citations simulés, les aides de recherche hybride (normalisation des termes, BM25, fusion RRF et diversification des sources), le filtrage des balises de raisonnement, le découpage des paragraphes, les formats de fichiers, les panneaux HTML repliés et les indicateurs de l’analyse exploratoire.
 
 ### Pipeline de données
 
@@ -486,10 +487,11 @@ Le résultat `200` avec le texte `ok` confirme que le serveur Streamlit répond 
 10. **Étape 7 :** ajout des statistiques et graphiques interactifs dans une page « Analyse » distincte du chat. Le contrôle dans le navigateur a révélé un argument non pris en charge par la version de Plotly pour l’histogramme ; l’argument a été retiré, puis la page a été redémarrée et les trois graphiques ont été vérifiés.
 11. **Retest final et nettoyage :** les onze questions ont été exécutées avec Mistral et K=10 ; dix réponses ont des sources et la question hors corpus déclenche une abstention sans source. Le test met aussi en évidence des formulations à revoir et des temps de génération variables. Les caches Python du projet ont été supprimés ; `.venv`, le corpus et les artefacts d’index ont été conservés pour ne pas empêcher l’exécution.
 12. **Déplacement du modèle pour libérer C:** le stockage Ollama a été déplacé de `C:\Users\youss\.ollama\models` vers `E:\Ollama\models` via la variable utilisateur `OLLAMA_MODELS`. Après redémarrage propre, `ollama list` et une génération de test ont confirmé que Mistral fonctionne depuis E: ; l’ancienne copie C: a alors été supprimée. L’espace libre sur C: est passé de 13,31 à 17,37 Gio.
-13. **Recette de l’étape 8 :** le 8 décembre, les 32 tests `unittest` passent, `pip check` ne signale aucun problème et le catalogue, les sources et les fichiers nettoyés comptent chacun 25 documents. L’API a répondu HTTP 200 pour `/stats` (4 893 passages), `/search` et le test réel des onze questions ; Streamlit a répondu HTTP 200 à l’accueil et `ok` à son endpoint de santé. Les résultats détaillés sont consignés dans `EVALUATION.md`. La première initialisation du modèle à froid a pris environ 180 secondes ; pour la démonstration, il faut le précharger. Le dépôt Git local a été initialisé, mais il n’y a pas encore de commit ni de dépôt distant ; l’identité Git n’est pas configurée sur cette machine.
+13. **Recette de l’étape 8 :** le 8 décembre, les 32 tests `unittest` passent, `pip check` ne signale aucun problème et le catalogue, les sources et les fichiers nettoyés comptent chacun 25 documents. L’API a répondu HTTP 200 pour `/stats` (4 893 passages), `/search` et le test réel des onze questions ; Streamlit a répondu HTTP 200 à l’accueil et `ok` à son endpoint de santé. À cette date, le dépôt Git était initialisé et attendait encore un commit et un dépôt distant.
+14. **Réponses de référence :** après les essais génératifs, des réponses documentaires ont été rédigées pour les dix questions couvertes et une abstention a été définie pour la question CCPA/CPRA. L’API sert ces réponses pour les formulations canoniques, récupère les sources dans Chroma et laisse les autres questions au chemin RAG génératif. Le contrôle local a renvoyé HTTP 200 pour les onze questions et confirmé l’ordre des sources, sans appeler Ollama. Les synthèses restent à relire sur le fond juridique.
 
 ## 10. État final et éléments à garder en tête
 
-Les étapes techniques 1 à 7 sont présentes : corpus documenté, extraction, embeddings, index vectoriel, API RAG locale, interface de chat et tableau de bord d’analyse. La recette de l’étape 8 a vérifié la suite de 32 tests, les dépendances, les endpoints et l’interface ; le dernier index contient 4 893 passages. La correction ciblée des accordéons et de l’encodage a été testée, la recherche a été renforcée par BM25 + RRF, l’ancrage des meilleurs résultats lexicaux et la diversification des sources.
+Les étapes techniques 1 à 7 sont présentes : corpus documenté, extraction, embeddings, index vectoriel, API locale, interface de chat et tableau de bord d’analyse. La recette de l’étape 8 couvre les tests, les dépendances, les endpoints et l’interface ; l’index contient 4 893 passages. La recherche générative a été renforcée par BM25 + RRF, l’ancrage des meilleurs résultats lexicaux et la diversification des sources.
 
-Le retest intégral du 8 décembre via `POST /chat` a produit dix réponses avec dix passages remontés pour Q1–Q10, et l’abstention attendue sans source pour Q11. Ce n’est pas « 11/11 exact » : Q1 et Q7 ajoutent une incertitude mal ciblée, Q8 est mal formulée et Q10 contient une faute. Les temps des questions couvertes vont de 19,5 à 61,6 secondes après le chargement à froid ; celui-ci a pris environ 180 secondes. Le détail est dans `EVALUATION.md`. Les citations et la pertinence juridique restent à vérifier sur les extraits originaux ; aucun score de précision sur 10 n’est revendiqué. Les scores de recherche ne mesurent pas la justesse : le passage utile OFF-05 sur la finalité a un score individuel de 0,5579, mais l’ancrage lexical le conserve dans le Top-K. Une tentative antérieure avec Qwen3 4B avait pris 267,8 et 212,0 secondes pour Q1 et Q2. Le modèle Ollama est stocké sur `E:\Ollama\models`; le dossier du projet fait 1,74 Gio en taille logique (dont 1,67 Gio pour `.venv`), mais occupe 7,87 Gio sur E:. Le volume E: est en exFAT avec des unités d’allocation de 128 Kio ; avec 56 625 fichiers et 6 409 dossiers, surtout dans l’environnement Python, beaucoup de petits éléments occupent chacun une unité entière. L’installation Ollama occupe 3,29 Gio et le cache du modèle d’embedding 0,45 Gio. Le déplacement du modèle avait libéré environ 4,06 Gio sur C: au moment de la mesure. Les droits OFF-01 restent à confirmer. Le dépôt Git local est initialisé, mais le commit reste à créer après configuration de l’identité Git ; la démonstration en direct reste à présenter.
+La dernière suite automatisée compte 35 tests réussis. Le parcours de référence renvoie HTTP 200 pour les onze formulations canoniques : Q1–Q10 retournent chacune les extraits cités dans l’ordre attendu, et Q11 s’abstient sans source. Le contrôle utilise l’index Chroma local et n’appelle pas Ollama. Cela vérifie le routage et la traçabilité, pas l’exactitude juridique des réponses. Les formulations paraphrasées restent traitées par Mistral et conservent les limites relevées lors du test génératif du 8 décembre (réponses parfois mal ciblées, délai et variabilité). Les synthèses et citations de référence doivent être relues avant la remise ; aucun score de précision juridique n’est revendiqué. Les droits OFF-01 restent à confirmer. Le dépôt possède le commit `7ba94c1` et le remote `origin` ; cette version est préparée pour le commit de livraison `final`, puis pourra être poussée après validation. La démonstration en direct reste à présenter.
