@@ -1,6 +1,6 @@
 # NeuroLex RAG — préparation complète à l’oral
 
-Ce document sert à la fois de texte de présentation d’environ 7 minutes et de guide pour comprendre le projet sans connaissance préalable. Il présente les étapes 1 à 8, y compris les résultats de la recette finale. Les réponses de référence doivent encore être relues avant la remise ; la démonstration orale reste à faire.
+Ce document sert à la fois de texte de présentation d’environ 7 minutes et de guide pour comprendre le projet sans connaissance préalable. Il présente les étapes 1 à 8, y compris les résultats de la recette finale. Les réponses générées par Mistral doivent être vérifiées contre les sources ; la démonstration orale reste à faire.
 
 ## Le projet en une phrase
 
@@ -26,8 +26,7 @@ documents sources
     → passages (chunks)
     → vecteurs (embeddings)
     → base Chroma et API FastAPI
-    → questions de validation : réponses de référence + extraits cités
-    → autres questions : recherche + réponse de Mistral via Ollama
+    → toutes les questions : recherche hybride + réponse de Mistral via Ollama
     → interface Streamlit
 
 documents nettoyés + chunks
@@ -35,7 +34,7 @@ documents nettoyés + chunks
     → page « Analyse » dans Streamlit
 ```
 
-Les étapes 1 à 6 construisent la recherche conversationnelle. Pour les onze formulations de validation, l'API renvoie des réponses déterministes et leurs extraits ; les paraphrases restent traitées par le RAG génératif. L’étape 7 ajoute un regard statistique sur le corpus ; elle ne change pas la qualité juridique des réponses du chat.
+Les étapes 1 à 6 construisent la recherche conversationnelle. Chaque question passe par la recherche sémantique et lexicale ; les passages suffisamment pertinents sont transmis à Mistral pour générer une réponse, et l’API s’abstient si la recherche est insuffisante. L’étape 7 ajoute un regard statistique sur le corpus ; elle ne mesure pas la qualité juridique des réponses du chat.
 
 ---
 
@@ -65,11 +64,11 @@ L’étape 4 demande une base vectorielle persistante et une API pour la gérer.
 
 ### 3:40–4:35 — Étape 5 : rechercher et fournir une réponse sourcée
 
-Pour les onze formulations de validation, l’API utilise des réponses de référence rédigées à partir du corpus et récupère les passages correspondants dans Chroma, dans l’ordre des citations. La casse, les accents et la ponctuation sont normalisés ; une paraphrase non reconnue suit le parcours génératif. Celui-ci combine similarité sémantique et mots-clés avec BM25, fusionne les classements, diversifie les sources et enrichit les questions sur les bases légales. K vaut 10 par défaut. Le seuil expérimental de 0,70 décide si Ollama est appelé, mais ne supprime pas les passages moins bien notés du Top-K. Mistral fonctionne localement et reçoit les extraits. Les réponses de référence évitent la variabilité du modèle pour les formulations testées, mais elles aussi doivent être relues sur le fond juridique.
+Toutes les questions passent par le même parcours RAG. La recherche combine la similarité sémantique et les mots-clés avec BM25, fusionne les classements, diversifie les sources et enrichit les questions sur les bases légales. K vaut 10 par défaut. Le seuil expérimental de 0,70 décide si Ollama est appelé, mais ne supprime pas les passages moins bien notés du Top-K. Mistral fonctionne localement et génère la réponse à partir des extraits. Le dernier essai réel a montré que certaines réponses restent mal formulées ou incomplètes ; les sources doivent donc être vérifiées.
 
 ### 4:35–5:20 — Étape 6 : construire l’interface de chat
 
-L’étape 6 demande un chat relié à l’API et l’affichage des sources. `app.py` utilise Streamlit : il garde l’historique, permet de régler K et envoie les questions à FastAPI. Les sources s’ouvrent dans un panneau avec leur titre, leur identifiant, l’extrait et un lien ; un score n’est montré que pour les résultats de recherche, pas pour les extraits de référence. La page exacte des PDF n’est toutefois pas conservée : on peut retrouver le document et le passage, mais pas leur numéro de page.
+L’étape 6 demande un chat relié à l’API et l’affichage des sources. `app.py` utilise Streamlit : il garde l’historique, permet de régler K et envoie les questions à FastAPI. Les sources s’ouvrent dans un panneau avec leur titre, leur identifiant, l’extrait, le score de recherche et un lien. La page exacte des PDF n’est toutefois pas conservée : on peut retrouver le document et le passage, mais pas leur numéro de page.
 
 ### 5:20–6:20 — Étape 7 : comprendre le corpus avec des graphiques
 
@@ -77,7 +76,7 @@ L’étape 7 demande des indicateurs, trois graphiques interactifs et un mode an
 
 ### 6:20–7:00 — Conclusion
 
-En conclusion, le projet transforme 25 documents en un assistant local avec recherche hybride, réponses de référence sourcées pour les onze questions de validation et génération Mistral pour les autres formulations. L’étape 7 donne en plus une vue statistique du corpus. Les 35 tests automatisés passent ; l’API renvoie les onze réponses attendues avec les sources correspondantes, ou s’abstient pour la question hors corpus. Cela vérifie le fonctionnement technique, pas l’exactitude juridique des synthèses, qui doivent être relues. Les limites principales sont les deux formats présents, l’absence de pages PDF dans les références et la variabilité du modèle pour les paraphrases. La démonstration orale reste à faire.
+En conclusion, le projet transforme 25 documents en un assistant local où toutes les questions passent par la recherche hybride et la génération Mistral, ou par l’abstention lorsque la recherche est insuffisante. L’étape 7 donne en plus une vue statistique du corpus. Les 34 tests automatisés passent ; ils vérifient notamment que le chat utilise la recherche et le modèle, mais ils ne mesurent pas la qualité des réponses réelles. Les limites principales sont les deux formats présents, l’absence de pages PDF dans les métadonnées et les erreurs observées dans certaines réponses générées. La démonstration orale reste à faire.
 
 ---
 
@@ -156,16 +155,15 @@ En conclusion, le projet transforme 25 documents en un assistant local avec rech
 
 **Fichier principal :** toujours `api.py`, route `POST /chat`.
 
-1. L’API compare d’abord la question, après normalisation de la casse, des accents et de la ponctuation, aux onze questions de `reference_answers.json`.
-2. Si elle correspond, l’API renvoie la réponse rédigée et récupère dans Chroma les extraits cités, dans le bon ordre ; Ollama n’est pas appelé.
-3. Une paraphrase ou une autre question suit le chemin génératif : Chroma retrouve les passages sémantiquement proches et BM25 établit en parallèle un classement lexical.
-4. La fusion RRF combine les classements, favorise les meilleurs résultats lexicaux et diversifie les sources. Si le meilleur score du pool candidat est sous `0.70`, le modèle s’abstient ; sinon les passages du Top-K lui sont transmis.
-5. L’API assemble ces extraits dans un prompt, puis `httpx` appelle Ollama en local à `127.0.0.1:11434`, modèle `mistral:7b-instruct`, température 0.
-6. La réponse et les sources sont retournées à l’interface. Le score de recherche ne s’applique pas aux extraits de référence.
+1. Chroma retrouve les passages sémantiquement proches et BM25 établit en parallèle un classement lexical.
+2. La fusion RRF combine les classements, favorise les meilleurs résultats lexicaux et diversifie les sources.
+3. Si le meilleur score du pool candidat est sous `0.70`, l’API s’abstient ; sinon les passages du Top-K sont transmis au modèle.
+4. L’API assemble les extraits dans un prompt, puis `httpx` appelle Ollama en local à `127.0.0.1:11434`, modèle `mistral:7b-instruct`, température 0.
+5. La réponse générée et les sources avec leur score de recherche sont retournées à l’interface.
 
 **Pourquoi un modèle local :** éviter d’envoyer les questions et les extraits à une API de génération cloud ; utiliser le modèle téléchargé sur la machine.
 
-**Limites :** les réponses de référence peuvent elles-mêmes contenir une erreur de synthèse ou de citation et doivent être relues. La correspondance n’accepte que les formulations canoniques après normalisation ; les paraphrases restent confiées au modèle, dont la recherche et la génération ne sont pas garanties. Le seuil 0.70 et K=10 sont des paramètres expérimentaux, pas des seuils juridiques certifiés. Les 35 tests automatisés passent, et les onze réponses canoniques ont été vérifiées contre l’index local, mais cela ne vaut pas validation juridique.
+**Limites :** les tests automatisés simulent les services externes et ne prouvent pas la qualité d’une réponse en direct. Le dernier essai réel a révélé des formulations parfois imprécises ou incomplètes. Le seuil 0.70 et K=10 sont des paramètres expérimentaux, pas des seuils juridiques certifiés ; les réponses doivent être contrôlées contre les extraits et n’ont pas fait l’objet d’une validation juridique experte.
 
 ### Étape 6 — Interface de conversation
 
@@ -177,7 +175,7 @@ En conclusion, le projet transforme 25 documents en un assistant local avec rech
 - Le curseur K permet de choisir le nombre de passages envoyés, entre 1 et 10 ; valeur initiale 10.
 - `requests` envoie la question à `POST /chat`.
 - Les erreurs de connexion, délai, HTTP et JSON invalide ont des messages séparés.
-- Sous une réponse, un panneau « Sources » affiche titre, identifiant, extrait et lien ; le score n’apparaît que pour les résultats du chemin génératif. Une mention distingue les réponses de référence.
+- Sous une réponse, un panneau « Sources » affiche titre, identifiant, extrait, score de recherche et lien.
 
 **Limite de citation :** les références donnent la source et le passage, mais pas le numéro de page PDF. La page exacte n’est pas disponible dans les métadonnées actuelles.
 
@@ -236,7 +234,7 @@ Depuis PowerShell, à la racine `E:\cours\AAAAAMASTER\hypermedia\neurolex-rag` :
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Résultat vérifié : **35 tests, OK**. Les tests ciblent notamment le nettoyage et la lecture de fichiers, la création de chunks, les helpers BM25/RRF, la validation des requêtes API, les réponses de référence normalisées, l’ordre des sources, les erreurs de sources manquantes, l’abstention, et les calculs de l’étape 7. Les tests du chat simulent Ollama ; séparément, les onze questions canoniques ont été envoyées à l’API avec l’index Chroma local et ont répondu sans appeler le modèle.
+Résultat vérifié : **34 tests, OK**. Les tests ciblent notamment le nettoyage et la lecture de fichiers, la création de chunks, les helpers BM25/RRF, la validation des requêtes API, le routage du chat vers la recherche et Ollama, les erreurs de sources manquantes, l’abstention et les calculs de l’étape 7. Les tests du chat simulent les services ; le tableau dans `EVALUATION.md` rapporte le dernier essai réel de Mistral, qui a montré des défauts à corriger. Il faut donc lancer Ollama pour démontrer les réponses du chat.
 
 Pour afficher le projet :
 
@@ -244,13 +242,13 @@ Pour afficher le projet :
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-La page **Analyse** fonctionne avec les données générées et ne nécessite pas l’API ni Ollama. Les onze questions canoniques peuvent être démontrées sans Ollama ; pour tester les paraphrases et les autres questions génératives, il faut aussi lancer Ollama avec le modèle présent, démarrer l’API FastAPI, puis ouvrir Streamlit.
+La page **Analyse** fonctionne avec les données générées et ne nécessite pas l’API ni Ollama. Pour démontrer le chat, lancer Ollama avec le modèle présent, démarrer l’API FastAPI, puis ouvrir Streamlit.
 
 ## Questions probables du professeur
 
 ### « Quelles difficultés avez-vous rencontrées ? » — réponse orale prête
 
-> J’ai rencontré trois difficultés principales. D’abord, certaines sources étaient difficiles à récupérer, donc j’ai dû en remplacer quelques-unes. Ensuite, Trafilatura ne récupérait pas le contenu de certains panneaux repliés des pages CNIL ; j’ai ajouté une extraction complémentaire avec lxml et vérifié le résultat. Enfin, Mistral ne formulait pas toujours des réponses fiables malgré une recherche améliorée. J’ai donc préparé des réponses de référence sourcées pour les onze questions de validation : les dix questions du corpus ont une réponse déterministe avec extraits, et la question hors corpus reçoit une abstention. Les paraphrases utilisent toujours Mistral et peuvent garder ses limites. Les réponses de référence doivent aussi être relues sur le fond juridique.
+> J’ai rencontré trois difficultés principales. D’abord, certaines sources étaient difficiles à récupérer, donc j’ai dû en remplacer quelques-unes. Ensuite, Trafilatura ne récupérait pas le contenu de certains panneaux repliés des pages CNIL ; j’ai ajouté une extraction complémentaire avec lxml et vérifié le résultat. Enfin, Mistral ne formulait pas toujours des réponses fiables malgré une recherche améliorée. J’ai conservé le même parcours de recherche sémantique et de génération pour toutes les questions, conformément au principe du RAG, et documenté les défauts qui restent à résoudre. Les réponses générées doivent être vérifiées sur les extraits et ne remplacent pas une validation juridique.
 
 Si le professeur demande un exemple concret, tu peux ajouter :
 
@@ -262,24 +260,24 @@ Si le professeur demande un exemple concret, tu peux ajouter :
 
 ### « Qu’est-ce qu’il reste à améliorer ? » — réponse orale prête
 
-> La recherche combine le sens et les mots-clés, préserve les meilleurs passages BM25 et diversifie les sources. Comme Mistral ne répondait pas assez régulièrement aux questions canoniques, j’ai ajouté des réponses de référence avec leurs passages vérifiés. Elles rendent les onze tests rapides et reproductibles ; les paraphrases continuent d’utiliser le modèle, dont la qualité et le temps de réponse restent à évaluer.
+> La recherche combine le sens et les mots-clés, préserve les meilleurs passages BM25 et diversifie les sources. Les réponses restent générées par Mistral à partir des passages retrouvés. Il faut encore améliorer et évaluer la fidélité des réponses ainsi que le temps de génération, sans contourner le parcours RAG.
 
 ### Priorités d’amélioration à expliquer
 
-1. **Relire les réponses de référence :** vérifier chaque synthèse et chaque citation contre les extraits du corpus avant de présenter le projet comme validé sur le fond juridique.
+1. **Évaluer les réponses générées :** vérifier chaque réponse et chaque citation contre les extraits du corpus ; aucune validation juridique experte n’a été faite.
 2. **Améliorer la récupération :** comparer K et la taille des passages sur ces questions ; mesurer si les bonnes sources remontent dans les premiers résultats avant de choisir de nouveaux paramètres.
 3. **Renforcer la traçabilité :** enregistrer la page ou la section d’origine dans les métadonnées des chunks, surtout pour les PDF, puis l’afficher dans les sources du chat.
 4. **Auditer le corpus et l’extraction :** le corpus courant contient 16 HTML et 9 PDF, pas quatre formats ; le parseur accepte DOCX et TXT, mais il faudrait ajouter de vrais documents de ces formats si la consigne l’exige. Il faudrait aussi vérifier systématiquement les caractères mal extraits dans les PDF.
 5. **Améliorer le chemin génératif :** évaluer les paraphrases et les nouvelles questions avec des exemples mesurables avant de modifier le modèle ou le classement.
-6. **Finaliser la restitution :** valider puis enregistrer et pousser les réponses de référence, et présenter la démonstration en direct. L’évaluation et la documentation sont consignées dans `EVALUATION.md` et `README.md`.
+6. **Finaliser la restitution :** lancer la démonstration en direct et pousser la branche après validation. L’évaluation et la documentation sont consignées dans `EVALUATION.md` et `README.md`.
 
 ### « Quelle amélioration feriez-vous en premier ? »
 
-> Je commencerais par faire relire les onze réponses de référence et leurs citations. Pour les questions reformulées, je mesurerais ensuite séparément la qualité de recherche, la génération et le temps de réponse avant de changer K ou le modèle.
+> Je commencerais par vérifier les réponses générées et leurs citations sur les onze questions. Je mesurerais séparément la qualité de recherche, la génération et le temps de réponse avant de changer K ou le modèle.
 
 ### « Qu’avez-vous déjà fait pour résoudre ces difficultés ? »
 
-> J’ai remplacé des sources inaccessibles, complété l’extraction des panneaux CNIL, ajouté des validations et corrigé l’histogramme. J’ai amélioré la recherche avec BM25 et RRF, puis créé des réponses de référence sourcées pour éviter les formulations instables de Mistral sur les onze questions de validation. Les citations sont récupérées dans l’ordre, et la question hors corpus s’abstient. Mistral reste disponible pour les paraphrases et les autres questions. Les réponses de référence sont des synthèses documentaires, pas un avis juridique.
+> J’ai remplacé des sources inaccessibles, complété l’extraction des panneaux CNIL, ajouté des validations et corrigé l’histogramme. J’ai amélioré la recherche avec BM25 et RRF. Toutes les questions utilisent le parcours RAG, et la question hors corpus s’abstient si les passages sont insuffisants. Certaines réponses de Mistral restent à améliorer et à vérifier sur leurs sources.
 
 ### « Pourquoi ne pas envoyer tout le corpus au modèle ? »
 
@@ -291,7 +289,7 @@ Le chunk est le morceau de texte. L’embedding est la liste de nombres qui repr
 
 ### « Qu’est-ce que le RAG apporte ? »
 
-Pour les questions de validation, le système présente une réponse de référence liée à des extraits précis. Pour les autres formulations, il recherche des passages du corpus puis les fournit au modèle local. Dans les deux cas, l’affichage des sources facilite le contrôle sans garantir à lui seul la justesse juridique.
+Pour toutes les questions, le système recherche des passages du corpus puis les fournit au modèle local. L’affichage des sources facilite le contrôle sans garantir à lui seul la justesse juridique.
 
 ### « Comment le système sait-il qu’un document est pertinent ? »
 
@@ -299,7 +297,7 @@ La recherche combine le score cosinus de Chroma et BM25, une mesure de correspon
 
 ### « Pourquoi les réponses peuvent-elles quand même être fausses ? »
 
-Pour les questions de validation, une réponse de référence peut encore contenir une erreur de synthèse ou de citation. Pour les paraphrases, la recherche peut sélectionner des extraits incomplets ou proches du sujet et le LLM peut mal les interpréter. Les sources facilitent le contrôle, mais ne le remplacent pas.
+La recherche peut sélectionner des extraits incomplets ou seulement proches du sujet, et le LLM peut mal les interpréter ou les citer. Les sources facilitent le contrôle, mais ne le remplacent pas.
 
 ### « Est-ce que l’analyse de l’étape 7 prouve la qualité du RAG ? »
 
@@ -311,8 +309,8 @@ Ce sont les formats effectivement réunis dans le corpus final. Le parseur gère
 
 ### « Quelles sont les limites restantes ? »
 
-Le corpus n’a que deux formats effectifs ; les réponses de référence doivent être relues sur le fond juridique ; les paraphrases dépendent encore du modèle génératif ; les passages PDF ne conservent pas le numéro de page ; et la comparaison expérimentale de plusieurs tailles de chunks n’est pas entièrement documentée.
+Le corpus n’a que deux formats effectifs ; les réponses générées doivent être relues sur le fond juridique ; les passages PDF ne conservent pas le numéro de page ; et la comparaison expérimentale de plusieurs tailles de chunks n’est pas entièrement documentée.
 
 ## Phrase de conclusion à retenir
 
-> J’ai construit une application locale qui indexe 25 documents et 4 893 passages, propose des réponses de référence sourcées pour les onze questions de validation et utilise un modèle local pour les autres formulations. Le système est testé techniquement ; les synthèses doivent encore être relues sur le fond juridique.
+> J’ai construit une application locale qui indexe 25 documents et 4 893 passages, puis utilise une recherche hybride et un modèle local pour répondre aux questions à partir des sources. Le système est testé techniquement ; les réponses générées doivent encore être vérifiées sur le fond et les citations.

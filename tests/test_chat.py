@@ -10,128 +10,70 @@ class ChatEndpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(app)
 
-    def test_returns_normalized_reference_answer_with_ordered_sources(self) -> None:
+    @patch("api.search")
+    @patch("api.httpx.post")
+    def test_canonical_question_uses_search_and_ollama(
+        self, post: Mock, search: Mock
+    ) -> None:
         question = (
-            "LE FAIT QU'UNE DONNÉE PERSONNELLE SOIT ACCESSIBLE PUBLIQUEMENT "
-            "AUTORISE-T-IL AUTOMATIQUEMENT SON UTILISATION POUR L'ENTRAÎNEMENT !!!"
+            "Quelles bases légales peuvent justifier l'utilisation de données "
+            "personnelles pour entraîner un modèle d'IA ?"
         )
-        collection = Mock()
-        collection.get.return_value = {
-            "ids": ["OFF-04:0035", "OFF-04:0034"],
-            "documents": [
-                "Conditions de l'intérêt légitime.",
-                "Données accessibles en ligne.",
-            ],
-            "metadatas": [
-                {
-                    "source_id": "OFF-04",
-                    "source": "off04.html",
-                    "titre": "Conditions de l'intérêt légitime",
-                    "url": "https://example.test/off04",
-                    "licence": "CC BY 4.0",
-                    "chunk_index": 35,
-                },
-                {
-                    "source_id": "OFF-04",
-                    "source": "off04.html",
-                    "titre": "Données accessibles en ligne",
-                    "url": "https://example.test/off04",
-                    "licence": "CC BY 4.0",
-                    "chunk_index": 34,
-                },
-            ],
+        passage = {
+            "id": "OFF-04:0031",
+            "score": 0.74,
+            "source_id": "OFF-04",
+            "source": "off04.html",
+            "titre": "Bases légales",
+            "url": "https://example.test/off04",
+            "texte": "Le RGPD liste six bases légales possibles.",
         }
+        search.return_value = {"results": [passage], "best_score": 0.74}
+        ollama_response = Mock()
+        ollama_response.json.return_value = {
+            "message": {"content": "Les bases légales sont citées [1]."}
+        }
+        post.return_value = ollama_response
 
-        with (
-            patch("api.get_collection", return_value=collection) as get_collection,
-            patch("api.search") as search,
-            patch("api.httpx.post") as post,
-        ):
-            response = self.client.post(
-                "/chat",
-                json={"question": question, "k": 4},
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["mode"], "reference")
-        self.assertTrue(payload["reponse"].startswith("Non :"))
-        self.assertEqual(
-            [source["id"] for source in payload["sources"]],
-            ["OFF-04:0034", "OFF-04:0035"],
+        response = self.client.post(
+            "/chat",
+            json={"question": question, "k": 10},
         )
-        self.assertIsNone(payload["sources"][0]["score"])
-        self.assertEqual(
-            [source["texte"] for source in payload["sources"]],
-            [
-                "Données accessibles en ligne.",
-                "Conditions de l'intérêt légitime.",
-            ],
-        )
-        get_collection.assert_called_once()
-        collection.get.assert_called_once_with(
-            ids=["OFF-04:0034", "OFF-04:0035"],
-            include=["documents", "metadatas"],
-        )
-        search.assert_not_called()
-        post.assert_not_called()
-
-    def test_reference_answer_fails_explicitly_when_source_is_missing(self) -> None:
-        collection = Mock()
-        collection.get.return_value = {"ids": [], "documents": [], "metadatas": []}
-
-        with (
-            patch("api.get_collection", return_value=collection),
-            patch("api.search") as search,
-        ):
-            response = self.client.post(
-                "/chat",
-                json={
-                    "question": (
-                        "Quelles bases légales peuvent justifier l'utilisation de "
-                        "données personnelles pour entraîner un modèle d'IA ?"
-                    ),
-                    "k": 4,
-                },
-            )
-
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(
-            response.json()["detail"],
-            "A reference source is missing from Chroma; rebuild the index.",
-        )
-        search.assert_not_called()
-
-    def test_known_out_of_corpus_question_returns_reference_abstention(self) -> None:
-        with (
-            patch("api.get_collection") as get_collection,
-            patch("api.search") as search,
-            patch("api.httpx.post") as post,
-        ):
-            response = self.client.post(
-                "/chat",
-                json={
-                    "question": (
-                        "Selon les sources du corpus, quel article de la loi "
-                        "californienne CCPA/CPRA encadre la réutilisation des "
-                        "données personnelles de mineurs pour entraîner une IA "
-                        "générative ?"
-                    ),
-                    "k": 4,
-                },
-            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
             {
-                "reponse": "Je ne sais pas d'après les documents.",
-                "sources": [],
-                "mode": "reference",
+                "reponse": "Les bases légales sont citées [1].",
+                "sources": [passage],
             },
         )
-        get_collection.assert_not_called()
-        search.assert_not_called()
+        self.assertEqual(search.call_args.args[0].question, question)
+        post.assert_called_once()
+
+    @patch("api.search", return_value={"results": []})
+    @patch("api.httpx.post")
+    def test_canonical_out_of_corpus_question_uses_search_and_abstains(
+        self, post: Mock, search: Mock
+    ) -> None:
+        response = self.client.post(
+            "/chat",
+            json={
+                "question": (
+                    "Selon les sources du corpus, quel article de la loi "
+                    "californienne CCPA/CPRA encadre la réutilisation des données "
+                    "personnelles de mineurs pour entraîner une IA générative ?"
+                ),
+                "k": 10,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"reponse": "Je ne sais pas d'après les documents.", "sources": []},
+        )
+        search.assert_called_once()
         post.assert_not_called()
 
     @patch("api.search", return_value={"results": []})
